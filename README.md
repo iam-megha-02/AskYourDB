@@ -2,6 +2,8 @@
 
 AskYourDB turns plain-English questions into SQL queries, helping you explore your data without writing SQL yourself. View the generated query, see the results, and ask follow-up questions in one place.
 
+https://github.com/user-attachments/assets/53213007-bbf5-472f-ae0b-ce209ddb2d08
+
 [Try the live demo](https://askyourdb-bjuekrtwwfgq5dtacgswyy.streamlit.app)
 
 ## Main features

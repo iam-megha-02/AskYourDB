@@ -72,7 +72,7 @@ GROUND_TRUTH_SQL = {
             JOIN order_items oi ON o.order_id = oi.order_id
             GROUP BY o.customer_id
         ), ranked AS (
-            SELECT total, RANK() OVER (ORDER BY total DESC) AS rank FROM spend
+            SELECT total, ROW_NUMBER() OVER (ORDER BY total DESC, customer_id ASC) AS rank FROM spend
         )
         SELECT ROUND(100.0 * (SELECT SUM(total) FROM ranked WHERE rank <= 10) /
                      (SELECT SUM(total) FROM spend), 2)
@@ -89,6 +89,43 @@ GROUND_TRUTH_SQL = {
         )
     """,
 }
+
+GROUND_TRUTH_SQL.update({
+    "top_three_by_city": """
+        WITH spend AS (
+            SELECT c.city, c.customer_id, SUM(oi.quantity * oi.unit_price) AS total_spend
+            FROM customers c JOIN orders o USING(customer_id)
+            JOIN order_items oi USING(order_id) GROUP BY c.customer_id, c.city
+        ), ranked AS (
+            SELECT *, ROW_NUMBER() OVER (
+                PARTITION BY city ORDER BY total_spend DESC, customer_id ASC
+            ) AS position FROM spend
+        ) SELECT city, customer_id, total_spend FROM ranked WHERE position <= 3
+    """,
+    "monthly_change": """
+        WITH monthly AS (
+            SELECT strftime('%Y-%m', order_date) AS month, COUNT(*) AS n
+            FROM orders GROUP BY month
+        ) SELECT month, n, ABS(n - LAG(n) OVER (ORDER BY month)) FROM monthly ORDER BY month
+    """,
+    "above_average_orders": """
+        WITH totals AS (
+            SELECT o.order_id, o.customer_id, SUM(oi.quantity * oi.unit_price) AS total
+            FROM orders o JOIN order_items oi USING(order_id) GROUP BY o.order_id, o.customer_id
+        ) SELECT order_id FROM totals t WHERE total > (
+            SELECT AVG(total) FROM totals other WHERE other.customer_id = t.customer_id
+        )
+    """,
+    "product_ranks": """
+        WITH revenue AS (
+            SELECT product_id, SUM(quantity * unit_price) AS revenue
+            FROM order_items GROUP BY product_id
+        ), ranked AS (
+            SELECT product_id, revenue, RANK() OVER (ORDER BY revenue DESC) AS position
+            FROM revenue
+        ) SELECT product_id, revenue, position FROM ranked WHERE position BETWEEN 10 AND 15
+    """,
+})
 
 
 def get_ground_truth(db_path="data/ecommerce.db"):

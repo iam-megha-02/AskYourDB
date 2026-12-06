@@ -10,6 +10,7 @@ from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
+from core.structured_output import build_structured_model, invoke_structured
 
 load_dotenv()
 
@@ -51,9 +52,6 @@ class SQLGenerationResult(BaseModel):
         description="A single syntactically correct SQLite statement that answers "
                     "the question. No markdown formatting, no explanation — just the SQL."
     )
-    reasoning: str = Field(
-        description="One brief sentence explaining why this query answers the question."
-    )
 
 
 CUSTOM_SUFFIX = """
@@ -77,8 +75,10 @@ in an outer query.
 """
 
 SQL_PROMPT_TEMPLATE = """You are a SQLite expert. Given an input question, create a
-syntactically correct SQLite query to answer it, then explain briefly why it answers
-the question.
+syntactically correct SQLite query to answer it.
+Return only a JSON object with one string field named "sql". Do not include reasoning,
+markdown, or tool calls. If the question cannot be answered from this database,
+return {{"sql": ""}}.
 
 Unless the question specifies a number of results, do not add an arbitrary LIMIT —
 only limit results when the question implies a specific count (e.g. "top 5").
@@ -112,6 +112,7 @@ REWRITE_PROMPT_TEMPLATE = """Given this conversation history and a follow-up que
 follow-up into a fully self-contained, standalone question — resolve any pronoun or implicit
 reference using the history. If the question doesn't reference anything from the history, return
 it exactly as given.
+Return a JSON object with a string "standalone_question" and a boolean "was_rewritten".
 
 Conversation history:
 {conversation_history}
@@ -122,7 +123,7 @@ Follow-up question: {question}"""
 def build_sql_chain(target_db):
     table_info = target_db.get_table_info()
     prompt = ChatPromptTemplate.from_template(SQL_PROMPT_TEMPLATE)
-    structured_llm = llm.with_structured_output(SQLGenerationResult)
+    structured_llm = build_structured_model(llm, SQLGenerationResult)
     return prompt.partial(custom_suffix=CUSTOM_SUFFIX, table_info=table_info) | structured_llm
 
 
@@ -253,20 +254,20 @@ def rewrite_question(question: str, conversation_history: str):
         return question, False
 
     prompt = ChatPromptTemplate.from_template(REWRITE_PROMPT_TEMPLATE)
-    rewriter = llm.with_structured_output(RewrittenQuestion)
+    rewriter = build_structured_model(llm, RewrittenQuestion)
     chain = prompt | rewriter
 
     try:
-        result = chain.invoke({"question": question, "conversation_history": conversation_history})
+        result = invoke_structured(chain, {"question": question, "conversation_history": conversation_history})
     except Exception:
         return question, False
 
     return _extract_rewrite(result, question)
 
 
-def generate_sql(question: str):
+def generate_sql(question: str, generation_attempts=None):
     try:
-        result = sql_chain.invoke({"question": question})
+        result = invoke_structured(sql_chain, {"question": question}, attempts=generation_attempts)
     except Exception as e:
         return None, None, f"LLM call failed: {e}"
 
@@ -274,6 +275,8 @@ def generate_sql(question: str):
         return None, None, "Model did not return SQL."
 
     raw_sql, reasoning = _extract_sql_and_reasoning(result)
+    if raw_sql == "":
+        return None, None, "Model declined to generate valid SQL for this question."
     if not raw_sql:
         return None, None, "Model returned no SQL."
 
@@ -294,31 +297,82 @@ def generate_sql(question: str):
     return sql, query_type, None
 
 
+def tie_truncation_reason(question: str, sql: str):
+    """Catch outer LIMITs on unbounded English superlatives, not all semantic errors.
+
+    Keep explicit result counts and scalar/subquery LIMITs intact. Do not merely
+    remove LIMIT: doing so would return lower-ranked rows as well as the winners.
+    """
+    text = question.lower()
+    if not re.search(r"\b(most|least|highest|lowest|best|worst|top|bottom|cheapest|priciest)\b", text):
+        return None
+    number = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|single)\b"
+    bounded_patterns = [
+        rf"\b(?:top|bottom|first|last|best|worst|highest|lowest)\s+{number}",
+        rf"\b(?:show|return|give|list|find|select)\s+(?:me\s+)?(?:(?:only|exactly|just)\s+)?{number}",
+        rf"\b(?:only|exactly|just|at most)\s+{number}",
+        rf"\blimit\s+(?:(?:the\s+)?results?\s+)?(?:to\s+)?{number}",
+    ]
+    if any(re.search(pattern, text) for pattern in bounded_patterns):
+        return None
+    statement = parse_sql_statement(sql)
+    if not isinstance(statement, exp.Query) or statement.args.get("limit") is None:
+        return None
+    return (
+        "The question asks for an extreme without specifying a result count. "
+        "The outer LIMIT can discard equally ranked answers. Return all ties: "
+        "compute RANK() over the requested metric in a CTE/subquery and filter "
+        "rank = 1, or compare the metric to its maximum/minimum. "
+        "Do not just remove LIMIT and return all ranks."
+    )
+
+
 def execute_read_with_retry(question: str, conversation_history: str = "", max_retries: int = 2):
     standalone_question, was_rewritten = rewrite_question(question, conversation_history)
     current_question = standalone_question
     last_sql = None
     last_error = None
+    generation_attempts = []
+    correction_errors = []
 
     for attempt in range(max_retries + 1):
-        sql, query_type, block_reason = generate_sql(current_question)
+        sql, query_type, block_reason = generate_sql(current_question, generation_attempts)
         last_sql = sql
 
         if block_reason:
-            return {"status": "blocked", "sql": sql, "reason": block_reason}
+            return {"status": "blocked", "sql": sql, "reason": block_reason,
+                    "correction_errors": correction_errors,
+                    "generation_attempts": generation_attempts}
 
         if query_type != "READ":
-            return {"status": "not_read", "sql": sql, "query_type": query_type}
+            return {"status": "not_read", "sql": sql, "query_type": query_type,
+                    "correction_errors": correction_errors,
+                    "generation_attempts": generation_attempts}
+
+        tie_error = tie_truncation_reason(standalone_question, sql)
+        if tie_error:
+            last_error = tie_error
+            correction_errors.append({"attempt": attempt + 1, "kind": "tie_truncation",
+                                      "sql": sql, "reason": tie_error})
+            current_question = (
+                f"{standalone_question}\n\nPrevious SQL failed a result-completeness check:\n"
+                f"{sql}\nCorrection required: {tie_error}"
+            )
+            continue
 
         try:
             columns, rows = run_query_with_columns(sql)
             return {
                 "status": "success", "sql": sql, "columns": columns,
                 "rows": rows, "attempts": attempt + 1,
+                "generation_attempts": generation_attempts,
+                "correction_errors": correction_errors,
                 "rewritten_question": standalone_question if was_rewritten else None
             }
         except Exception as e:
             last_error = str(e)
+            correction_errors.append({"attempt": attempt + 1, "kind": "execution",
+                                      "sql": sql, "reason": last_error})
             print(f"Attempt {attempt + 1} failed: {last_error}. Retrying with error feedback...")
             current_question = (
                 f"{current_question}\n\n"
@@ -328,6 +382,8 @@ def execute_read_with_retry(question: str, conversation_history: str = "", max_r
 
     return {
         "status": "failed", "sql": last_sql,
+        "generation_attempts": generation_attempts,
+        "correction_errors": correction_errors,
         "reason": f"Failed after {max_retries + 1} attempts. Last error: {last_error}"
     }
 

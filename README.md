@@ -1,4 +1,4 @@
-﻿# AskYourDB
+# AskYourDB
 
 AskYourDB turns plain-English questions into SQL queries, helping you explore your data without writing SQL yourself. View the generated query, see the results, and ask follow-up questions in one place.
 
@@ -56,32 +56,34 @@ You can also upload `data/library_demo.db` from the **Upload DB** tab. Try **"Ho
 
 ## Accuracy and testing
 
-Results from the latest completed custom evaluation. Answers were compared with reference SQL results on the sample e-commerce database.
+Two custom evaluations compare the app's answers with reference SQL results:
 
-| Metric | What it measures | Result |
-|---|---|---:|
-| First-attempt accuracy | Correct answers without retries | 11/18 — **61.1%** |
-| Final accuracy | Correct answers after allowed retries | 18/18 — **100%** |
-| SQL execution success | Queries that ran successfully | 18/18 — **100%** |
-| Formatting retry recovery | Failed response formats recovered to correct answers | 7/7 — **100%** |
-| Request handling | Unrelated question declined or write routed for confirmation | 1/2 — **50%** |
+| Metric | E-commerce: 30 development questions | Library: 20 new questions |
+|---|---:|---:|
+| First-attempt accuracy | 21/30 - **70%** | 15/20 - **75%** |
+| Accuracy after retries | 30/30 - **100%** | 17/20 - **85%** |
+| SQL execution success | 30/30 - **100%** | 19/20 - **95%** |
+| Formatting retry recovery | 9/9 - **100%** | 2/3 - **66.7%** |
 
-The delete-request check failed because the AI returned an invalid response; no data was deleted. No database-error or tie-correction recovery was needed in this particular benchmark run.
+The development run also recovered 1/1 SQL execution errors and passed 2/2 request-handling checks. The library run had no SQL execution errors and did not include those separate request-handling checks.
 
-Separately, **22 code tests passed**, and the library browser test returned **5/5 correct answers**, including both tied books. Upload and reset also worked.
+The library questions use natural wording without SQL instructions. Questions, reference answers, and scoring rules were fixed before testing; the app's prompts and retry logic were unchanged. Extra answer columns are allowed, but the requested values and all answer rows must match. The library schema had previously been used for five demo questions, so it is not a completely unseen database.
 
-**These are results from a small custom test set, not an official benchmark or a guarantee of future accuracy.** Results can vary between runs.
+Three library questions failed: one produced no usable SQL, one left out zero-count genres, and one returned 0 October loans instead of 5. This shows why SQL that runs successfully can still give a wrong answer.
 
-Run the evaluation:
+**These are single runs on small custom test sets, not official benchmark scores or guarantees of future accuracy.**
+
+Run either evaluation:
 
 ```powershell
 python -m tests.eval_set --delay 12
+python -m tests.eval_library_holdout --delay 12
 ```
 
 Run the code tests without AI calls:
 
 ```powershell
-python -m unittest tests.test_eval_scoring tests.test_structured_output tests.test_sql_pipeline
+python -m unittest tests.test_eval_scoring tests.test_structured_output tests.test_sql_pipeline tests.test_library_holdout
 ```
 
 Evaluation reports are saved in `tests/results/`.

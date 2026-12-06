@@ -128,6 +128,89 @@ GROUND_TRUTH_SQL.update({
 })
 
 
+GROUND_TRUTH_SQL.update({
+    'orders_by_status': 'SELECT status, COUNT(*) FROM orders GROUP BY status',
+    'completed_revenue': """
+        SELECT ROUND(SUM(oi.quantity * oi.unit_price), 2)
+        FROM orders o JOIN order_items oi ON oi.order_id = o.order_id
+        WHERE o.status = 'completed'
+    """,
+    'january_2026_orders': """
+        SELECT COUNT(*) FROM orders
+        WHERE order_date >= '2026-01-01' AND order_date < '2026-02-01'
+    """,
+    'cheapest_products': 'SELECT name FROM products WHERE price = (SELECT MIN(price) FROM products)',
+    'average_completed_order': """
+        SELECT ROUND(AVG(total), 2) FROM (
+            SELECT o.order_id, SUM(oi.quantity * oi.unit_price) AS total
+            FROM orders o JOIN order_items oi ON oi.order_id = o.order_id
+            WHERE o.status = 'completed' GROUP BY o.order_id
+        )
+    """,
+    'customers_without_completed_orders': """
+        SELECT c.customer_id FROM customers c WHERE NOT EXISTS (
+            SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id AND o.status = 'completed'
+        )
+    """,
+    'units_by_category': """
+        SELECT p.category, SUM(oi.quantity)
+        FROM products p JOIN order_items oi ON oi.product_id = p.product_id
+        GROUP BY p.category
+    """,
+})
+
+
+GROUND_TRUTH_SQL.update({
+    'running_completed_revenue': """
+        WITH monthly AS (
+            SELECT strftime('%Y-%m', o.order_date) AS month,
+                   SUM(oi.quantity * oi.unit_price) AS revenue
+            FROM orders o JOIN order_items oi ON oi.order_id = o.order_id
+            WHERE o.status = 'completed' GROUP BY month
+        ) SELECT month, ROUND(revenue, 2),
+                 ROUND(SUM(revenue) OVER (ORDER BY month ROWS UNBOUNDED PRECEDING), 2)
+          FROM monthly ORDER BY month
+    """,
+    'category_top_two_revenue_share': """
+        WITH revenue AS (
+            SELECT p.category, p.product_id, SUM(oi.quantity * oi.unit_price) AS amount
+            FROM products p JOIN order_items oi ON oi.product_id = p.product_id
+            GROUP BY p.category, p.product_id
+        ), ranked AS (
+            SELECT *, DENSE_RANK() OVER (PARTITION BY category ORDER BY amount DESC) AS position,
+                   SUM(amount) OVER (PARTITION BY category) AS category_total
+            FROM revenue
+        ) SELECT category, product_id, ROUND(amount, 2), ROUND(100.0 * amount / category_total, 2)
+          FROM ranked WHERE position <= 2
+    """,
+    'repeat_product_buyers': """
+        SELECT o.customer_id, oi.product_id, COUNT(DISTINCT o.order_id)
+        FROM orders o JOIN order_items oi ON oi.order_id = o.order_id
+        WHERE o.status = 'completed' GROUP BY o.customer_id, oi.product_id
+        HAVING COUNT(DISTINCT o.order_id) >= 2
+    """,
+    'consecutive_month_customers': """
+        WITH months AS (
+            SELECT DISTINCT customer_id,
+                   CAST(strftime('%Y', order_date) AS INTEGER) * 12
+                   + CAST(strftime('%m', order_date) AS INTEGER) AS month_number
+            FROM orders
+        ) SELECT DISTINCT a.customer_id FROM months a JOIN months b
+          ON a.customer_id = b.customer_id AND b.month_number = a.month_number + 1
+    """,
+    'second_order_within_thirty_days': """
+        WITH ordered AS (
+            SELECT customer_id, order_id, order_date,
+                   ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_date, order_id) AS position,
+                   LAG(order_date) OVER (PARTITION BY customer_id ORDER BY order_date, order_id) AS previous_date
+            FROM orders
+        ) SELECT customer_id, order_id, CAST(julianday(order_date) - julianday(previous_date) AS INTEGER)
+          FROM ordered WHERE position = 2
+          AND julianday(order_date) - julianday(previous_date) BETWEEN 0 AND 30
+    """,
+})
+
+
 def get_ground_truth(db_path="data/ecommerce.db"):
     conn = sqlite3.connect(db_path)
     try:

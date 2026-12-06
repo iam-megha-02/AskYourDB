@@ -2,3 +2,4 @@
 __pycache__/
 *.pyc
 conversation_history.db
+tests/results/*

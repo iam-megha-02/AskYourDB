@@ -108,6 +108,38 @@ EVAL_CASES = [{'question': 'How many customers are there?', 'key': 'customer_cou
   'ordered': False}]
 
 
+EVAL_CASES.extend([
+    {'question': 'How many orders have each status? Return status and order count, in that column order.',
+     'key': 'orders_by_status', 'ordered': False},
+    {'question': 'What is the total revenue from completed orders only? Use the prices recorded on order items. Return only the amount rounded to two decimals.',
+     'key': 'completed_revenue', 'ordered': False},
+    {'question': 'How many orders were placed in January 2026? Return only the count.',
+     'key': 'january_2026_orders', 'ordered': False},
+    {'question': 'Which products have the lowest listed price? Include all ties and return only product names.',
+     'key': 'cheapest_products', 'ordered': False},
+    {'question': 'What is the average total value of a completed order? Include only completed orders with items and use recorded item prices. Return only the amount rounded to two decimals.',
+     'key': 'average_completed_order', 'ordered': False},
+    {'question': 'Which customers have never placed a completed order? Include customers with no orders. Return only customer IDs.',
+     'key': 'customers_without_completed_orders', 'ordered': False},
+    {'question': 'How many units were ordered from each product category? Include all order statuses and categories with ordered items. Return category and total quantity, in that column order.',
+     'key': 'units_by_category', 'ordered': False},
+])
+
+
+EVAL_CASES.extend([
+    {'question': 'For each month with completed orders that have items, show completed-order revenue and the running total of that revenue through that month. Use recorded item prices. Return month as YYYY-MM, monthly revenue, and running revenue in that order, with amounts rounded to two decimals and months sorted oldest first.',
+     'key': 'running_completed_revenue', 'ordered': True},
+    {'question': 'Within each category, find products with the two highest distinct total revenue amounts, including all ties. Include all order statuses and only products with order items. Use recorded item prices. Return category, product ID, product revenue rounded to two decimals, and its percentage of all revenue in that category rounded to two decimals, in that order.',
+     'key': 'category_top_two_revenue_share', 'ordered': False},
+    {'question': 'Which customers bought the same product in at least two different completed orders? Count each order only once per product. Return customer ID, product ID, and number of distinct completed orders, in that order.',
+     'key': 'repeat_product_buyers', 'ordered': False},
+    {'question': 'Which customers placed orders in at least two consecutive calendar months? Include all order statuses, handle December followed by January as consecutive, and return each matching customer ID only once.',
+     'key': 'consecutive_month_customers', 'ordered': False},
+    {'question': "Which customers placed their second-ever order within 30 days of their first-ever order, including the same day and day 30? Include all order statuses. Order each customer's orders by order date, breaking same-date ties by order ID. Return customer ID, second order ID, and days between the first and second orders, in that order.",
+     'key': 'second_order_within_thirty_days', 'ordered': False},
+])
+
+
 def run_eval(resume=None, delay=2.0):
     if delay < 0:
         raise ValueError('Delay must be non-negative')
@@ -136,7 +168,7 @@ def run_eval(resume=None, delay=2.0):
             conn.close()
 
     report = {
-        "benchmark_version": 2,
+        "benchmark_version": 4,
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
         "database_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "model": tsql.llm.model_name,
@@ -149,7 +181,7 @@ def run_eval(resume=None, delay=2.0):
             Path('core/text_to_sql.py').read_bytes() + Path('core/structured_output.py').read_bytes()
         ).hexdigest(),
         "numeric_absolute_tolerance": 0.005001,
-        "scope": "18 standalone questions with explicit output contracts; no conversational or summary evaluation",
+        "scope": f"{len(EVAL_CASES)} standalone questions with explicit output contracts; no conversational or summary evaluation",
         "cases": records,
     }
     output = Path('tests/results')

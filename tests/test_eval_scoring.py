@@ -1,4 +1,4 @@
-﻿import unittest
+import unittest
 from tests.eval_set import results_match, EVAL_CASES
 from tests.check_ground_truth import get_ground_truth
 
@@ -31,7 +31,7 @@ class ResultScoringTests(unittest.TestCase):
 
     def test_all_cases_have_executable_references(self):
         expected = get_ground_truth()
-        self.assertEqual(len(EVAL_CASES), 18)
+        self.assertEqual(len(EVAL_CASES), 30)
         for case in EVAL_CASES:
             self.assertIn(case['key'], expected)
 

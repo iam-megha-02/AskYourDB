@@ -2,7 +2,7 @@
 
 AskYourDB turns plain-English questions into SQL queries, helping you explore your data without writing SQL yourself. View the generated query, see the results, and ask follow-up questions in one place.
 
-https://github.com/user-attachments/assets/ea52876e-edf6-4092-95bb-dd6a7fc14183
+https://github.com/user-attachments/assets/9964b3c7-864c-4eb7-85ba-496f2a12010f
 
 [Try the live demo](https://askyourdb-bjuekrtwwfgq5dtacgswyy.streamlit.app)
 
